@@ -46,7 +46,6 @@ thiserror = "2.0.27"
 tokio = { version = "1.55.1", features = ["full", "process", "signal"] }
 tokio-util = "0.7"
 tower = "0.5.3"
-tower-http = { version = "0.7.1", features = ["limit", "timeout", "trace"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 
@@ -81,8 +80,6 @@ aes-gcm = "0.10"
 cap-std = "4.0.3"
 cap-fs-ext = "4.0.3"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
-# lanctl --yes 的 tty 检测（emergency-revoke-all 防脚本误触发，契约 §11）
-is-terminal = "0.4"
 
 # toml：替换 M1 内置极简解析器（M2 配置节变多：security/storage/admin）
 toml = "0.8"
