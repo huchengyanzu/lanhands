@@ -138,7 +138,7 @@ impl Fixture {
         host: Option<&str>,
         tool: Option<&str>,
         paths: &[String],
-    ) -> Result<lanhands::auth::AuthContext, lanhands::auth::Deny> {
+    ) -> lanhands::auth::AuthResult {
         let src_ip = p.ip().to_string();
         let request = lanhands::auth::AuthRequest {
             token,

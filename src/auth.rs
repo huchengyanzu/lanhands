@@ -166,6 +166,9 @@ pub struct Deny {
     pub retry_after_secs: Option<i64>,
 }
 
+/// Successful calls return the context directly. Only a denial allocates its error record.
+pub type AuthResult = Result<AuthContext, Box<Deny>>;
+
 impl Deny {
     /// 由凭证错误映射（含契约 §6 的文案统一规则）。
     fn from_credential_error(err: &CredentialError, op: String) -> Self {
@@ -475,17 +478,17 @@ impl AuthMiddleware {
     }
 
     /// 核心鉴权（不依赖 HTTP 类型，便于单元测试与集成测试直调）。
-    pub async fn authenticate(&self, request: &AuthRequest<'_>) -> Result<AuthContext, Deny> {
+    pub async fn authenticate(&self, request: &AuthRequest<'_>) -> AuthResult {
         let started = std::time::Instant::now();
-        match self.admit(request).await {
-            Ok(context) => Ok(context),
-            Err(deny) => Err(self
-                .record_deny(deny, request.peer, started.elapsed())
-                .await),
+        let result = self.admit(request).await;
+        if let Err(deny) = &result {
+            self.record_deny(deny, request.peer, started.elapsed())
+                .await;
         }
+        result
     }
 
-    async fn admit(&self, request: &AuthRequest<'_>) -> Result<AuthContext, Deny> {
+    async fn admit(&self, request: &AuthRequest<'_>) -> AuthResult {
         let tool = request.tool;
         let paths = request.paths;
         let op = tool
@@ -495,7 +498,7 @@ impl AuthMiddleware {
 
         // --- 0. IP 锁定闸 ---
         if let Some(retry_after) = self.check_lockout(request.peer) {
-            return Err(Deny::locked_out(retry_after));
+            return Err(Box::new(Deny::locked_out(retry_after)));
         }
 
         // --- 1. Bearer 提取（契约 §6 第 1 步）---
@@ -508,7 +511,7 @@ impl AuthMiddleware {
             None => {
                 // 文案与其他密钥类失败统一（契约 §6：防 kid 枚举探测）
                 let deny = Deny::missing_bearer(op.clone());
-                return Err(deny);
+                return Err(Box::new(deny));
             }
         };
 
@@ -517,7 +520,7 @@ impl AuthMiddleware {
             Ok(header) => header.kid,
             Err(err) => {
                 tracing::debug!(error = %err, "凭证结构非法");
-                return Err(Deny::from_credential_error(&err, op.clone()));
+                return Err(Box::new(Deny::from_credential_error(&err, op.clone())));
             }
         };
 
@@ -527,11 +530,11 @@ impl AuthMiddleware {
             Ok(None) => {
                 // 契约 §6：日志内部区分 unknown_key
                 tracing::warn!(kid = %kid, src_ip = request.src_ip, "鉴权失败：kid 未配对或已停用");
-                return Err(Deny::unknown_key(kid.clone(), op.clone()));
+                return Err(Box::new(Deny::unknown_key(kid.clone(), op.clone())));
             }
             Err(err) => {
                 tracing::error!(error = %err, "查询 trusted_keys 失败");
-                return Err(Deny::internal(op.clone()));
+                return Err(Box::new(Deny::internal(op.clone())));
             }
         };
 
@@ -541,7 +544,7 @@ impl AuthMiddleware {
             Ok(k) => k,
             Err(err) => {
                 tracing::error!(kid = %kid, error = %err, "受信公钥无法解析");
-                return Err(Deny::bad_signature(kid.clone(), op.clone()));
+                return Err(Box::new(Deny::bad_signature(kid.clone(), op.clone())));
             }
         };
         let verified: Result<Credential, CredentialError> =
@@ -585,21 +588,21 @@ impl AuthMiddleware {
                     && is_task_tool(tool)
                 {
                     if !crate::executor::within_job_grace(*exp, c.payload.job_ttl, now) {
-                        return Err(Deny::job_grace_expired(kid.clone(), op));
+                        return Err(Box::new(Deny::job_grace_expired(kid.clone(), op)));
                     }
                     grace = true;
                     c
                 } else {
-                    return Err(Deny::from_credential_error(&err, op));
+                    return Err(Box::new(Deny::from_credential_error(&err, op)));
                 }
             }
             Err(CredentialError::BadSignature | CredentialError::UnsupportedAlgorithm(_)) => {
                 tracing::warn!(kid = %kid, src_ip = request.src_ip, "鉴权失败：签名校验不通过");
-                return Err(Deny::bad_signature(kid.clone(), op.clone()));
+                return Err(Box::new(Deny::bad_signature(kid.clone(), op.clone())));
             }
             Err(other) => {
                 tracing::warn!(kid = %kid, error = %other, "鉴权失败：凭证异常");
-                return Err(Deny::from_credential_error(&other, op.clone()));
+                return Err(Box::new(Deny::from_credential_error(&other, op.clone())));
             }
         };
         let jti = credential.payload.jti.clone();
@@ -608,7 +611,7 @@ impl AuthMiddleware {
         match self.db.find_revocation(&kid, &jti).await {
             Ok(Some(row)) => {
                 tracing::warn!(kid = %kid, jti = %jti, "鉴权失败：凭证已吊销");
-                return Err(Deny {
+                return Err(Box::new(Deny {
                     code: "revoked".to_string(),
                     message: "凭证已吊销".to_string(),
                     status: StatusCode::UNAUTHORIZED,
@@ -618,12 +621,12 @@ impl AuthMiddleware {
                     op,
                     target: row.reason,
                     retry_after_secs: None,
-                });
+                }));
             }
             Ok(None) => {}
             Err(err) => {
                 tracing::error!(error = %err, "查询 device_revocations 失败");
-                return Err(Deny::internal(op.clone()));
+                return Err(Box::new(Deny::internal(op.clone())));
             }
         }
 
@@ -636,7 +639,9 @@ impl AuthMiddleware {
                 src_ip = request.src_ip,
                 "鉴权失败：Origin 不在白名单"
             );
-            return Err(Deny::origin_denied(Some(origin_value.to_string())));
+            return Err(Box::new(Deny::origin_denied(Some(
+                origin_value.to_string(),
+            ))));
         }
         if let Some(host_value) = request.host
             && !self.host_allowed(host_value)
@@ -646,7 +651,7 @@ impl AuthMiddleware {
                 src_ip = request.src_ip,
                 "鉴权失败：Host 不在白名单"
             );
-            return Err(Deny::origin_denied(Some(host_value.to_string())));
+            return Err(Box::new(Deny::origin_denied(Some(host_value.to_string()))));
         }
 
         // 已验签的声明仅作为请求范围，最终权限不能高于本机确认的授权。
@@ -657,10 +662,10 @@ impl AuthMiddleware {
             .any(|s| s == scope::SCOPE_PAIR)
             || credential.payload.owner_kid != kid
         {
-            return Err(Deny::bad_signature(kid, op));
+            return Err(Box::new(Deny::bad_signature(kid, op)));
         }
         if restrict_grant(&mut credential, &key_row).is_err() {
-            return Err(Deny::internal(op));
+            return Err(Box::new(Deny::internal(op)));
         }
         if let Some(name) = tool {
             let required = scope::scope_for_tool(name);
@@ -670,7 +675,7 @@ impl AuthMiddleware {
                     deny.code = "binary_not_allowed".into();
                     deny.message = "工具没有注册权限".into();
                 }
-                return Err(deny);
+                return Err(Box::new(deny));
             }
         }
 
@@ -689,12 +694,12 @@ impl AuthMiddleware {
                         reason = %reason,
                         "鉴权失败：路径越出工作区"
                     );
-                    return Err(Deny::path_outside(
+                    return Err(Box::new(Deny::path_outside(
                         raw,
                         Some(kid.clone()),
                         Some(jti.clone()),
                         op.clone(),
-                    ));
+                    )));
                 }
             }
         }
@@ -876,7 +881,7 @@ impl AuthMiddleware {
     }
 
     /// 统一拒绝出口：计 IP 失败 + 写 denied 审计（降采样）。
-    async fn record_deny(&self, deny: Deny, peer: SocketAddr, elapsed: Duration) -> Deny {
+    async fn record_deny(&self, deny: &Deny, peer: SocketAddr, elapsed: Duration) {
         if deny.signature_failure {
             self.record_failure(peer);
         }
@@ -899,7 +904,6 @@ impl AuthMiddleware {
                 tracing::error!(error = %err, "写 denied 审计失败（不阻断拒绝响应）");
             }
         }
-        deny
     }
 }
 
@@ -1154,8 +1158,8 @@ pub async fn auth_gate(
                 target: None,
                 retry_after_secs: None,
             };
-            return AuthRejection(state.auth.record_deny(deny, peer, started.elapsed()).await)
-                .into_response();
+            state.auth.record_deny(&deny, peer, started.elapsed()).await;
+            return AuthRejection(deny).into_response();
         }
     };
 
@@ -1171,7 +1175,7 @@ pub async fn auth_gate(
         let mut deny = Deny::internal("auth.fail".to_owned());
         deny.code = "header_mismatch".to_owned();
         deny.status = StatusCode::BAD_REQUEST;
-        state.auth.record_deny(deny, peer, started.elapsed()).await;
+        state.auth.record_deny(&deny, peer, started.elapsed()).await;
         return (
             StatusCode::BAD_REQUEST,
             axum::Json(serde_json::json!({
@@ -1201,7 +1205,7 @@ pub async fn auth_gate(
         }
         Err(deny) => {
             tracing::debug!(code = %deny.code, status = %deny.status, "鉴权拒绝");
-            AuthRejection(deny).into_response()
+            AuthRejection(*deny).into_response()
         }
     }
 }
