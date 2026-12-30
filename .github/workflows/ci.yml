@@ -1,23 +1,17 @@
-# =============================================================================
-# LanHands CI（M6 交付；任务书 C.1）
-#
-# 触发：pull_request + push（main/master 分支）
-# 门禁链（DELIVERY_PLAN §7.3）：
-#   fmt --check → clippy -D warnings → cargo test → 依赖铁律检查
-#
-# 依赖铁律（CONTRACT.md §2）：rmcp 锁 3.16 / 禁 openssl 原生绑定。
-# 采用**轻量方案**（任务书 C.1 授权）：grep Cargo.lock 检查（见
-# packaging/check_deps.sh），不引入 cargo-deny——cargo deny 需要在 CI 额外
-# 安装二进制 + 维护 deny.toml，而本项目依赖面小（356 crate），锁文件即
-# 完整依赖树事实源，grep 检查足够且零额外依赖。若未来依赖面扩大可升级
-# 为 cargo deny（届时加 deny.toml 黑名单）。
-# =============================================================================
 name: CI
 
 on:
   pull_request:
   push:
     branches: [main, master]
+
+permissions:
+  contents: read
+
+# Stop superseded runs on the same branch or pull request.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -28,7 +22,7 @@ jobs:
     name: fmt + clippy
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: 安装 Rust 工具链（stable + rustfmt + clippy）
         run: |
@@ -38,14 +32,14 @@ jobs:
       - name: cargo fmt --check
         run: cargo fmt --all -- --check
 
-      - name: cargo clippy（-D warnings，契约门槛零告警）
+      - name: cargo clippy (-D warnings)
         run: cargo clippy --locked --all-targets -- -D warnings
 
   test:
     name: cargo test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: 安装 Rust 工具链
         run: |
@@ -54,7 +48,7 @@ jobs:
 
       # 缓存依赖编译产物（key 含 Cargo.lock 哈希，锁变则失效）
       - name: 缓存 cargo registry/target
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -71,12 +65,12 @@ jobs:
           python3 -B tests/release_smoke.py target/debug
 
   deps-guard:
-    name: 依赖铁律（rmcp 3.16 + 禁 openssl）
+    name: Dependency policy (rmcp 3.16, no OpenSSL)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: 检查 Cargo.lock（轻量方案，见文件头注释）
+      - name: 检查 Cargo.lock 中的依赖
         run: bash packaging/check_deps.sh
 
       - name: 复核 rmcp 精确锁定
@@ -84,6 +78,7 @@ jobs:
           grep -A1 '^name = "rmcp"$' Cargo.lock | grep -q 'version = "3.16' \
             && echo "rmcp 3.16.x 锁定确认" \
             || { echo "rmcp 版本漂移！" >&2; exit 1; }
+
   platforms:
     name: cargo check (${{ matrix.target }})
     strategy:
@@ -92,7 +87,8 @@ jobs:
         include:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-          - os: macos-latest
+          # Use native runners from the same macOS generation.
+          - os: macos-15
             target: aarch64-apple-darwin
           - os: macos-15-intel
             target: x86_64-apple-darwin
@@ -100,7 +96,7 @@ jobs:
             target: x86_64-unknown-linux-musl
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - run: rustup target add ${{ matrix.target }}
@@ -109,8 +105,8 @@ jobs:
   web-and-dist:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
       - run: node --test tests/web_api.mjs
