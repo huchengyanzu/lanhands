@@ -1,0 +1,41 @@
+# Local build and release artifacts
+/target/
+/dist/
+/packaging/artifacts/
+__pycache__/
+*.py[cod]
+.DS_Store
+
+# Device configuration, credentials, audit logs and SQLite sidecar files
+/data/
+/logs/
+/.lanlink/
+/config.toml
+config.local.toml
+.env
+.env.*
+!.env.example
+*.sqlite*
+*.db
+*.db-wal
+*.db-shm
+*.bak
+*.log
+*.key
+*.pem
+*.p12
+*.pfx
+kek
+kek.v2
+keyring.v2
+file.v2
+
+# Local design and acceptance records
+/CONTRACT.md
+/DELIVERY_PLAN.md
+/ACCEPTANCE.md
+
+# Editor and assistant workspace state
+/.idea/
+/.vscode/
+/.zkit/

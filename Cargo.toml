@@ -1,0 +1,119 @@
+[package]
+name = "lanhands"
+version = "0.1.0"
+edition = "2024"
+description = "Run scoped commands, manage files, and track tasks on your LAN over MCP"
+license = "MIT"
+repository = "https://github.com/huchengyanzu/lanhands"
+readme = "README.md"
+keywords = ["mcp", "lan", "automation", "ai-agents", "remote-control"]
+categories = ["command-line-utilities", "network-programming"]
+include = ["src/**", "web/**", "tests/**", "docs/**", "packaging/*.sh", "packaging/*.ps1", "packaging/*.py", "README*.md", "LICENSE", "Cargo.toml", "Cargo.lock"]
+
+[[bin]]
+name = "lanctld"
+path = "src/bin/lanctld.rs"
+
+[[bin]]
+name = "lanctl"
+path = "src/bin/lanctl.rs"
+
+[lib]
+name = "lanhands"
+path = "src/lib.rs"
+
+[dependencies]
+anyhow = "1.0.105"
+axum = "0.8"
+# M2：凭证紧凑串 base64url 编解码（无 padding，JWS 风格）
+base64 = "0.22"
+# M2：审计事件时间戳 / 时钟抽象的默认实现（纯 Rust，不引 openssl）
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+clap = { version = "4.6.10", features = ["derive"] }
+# M2 密钥生成熵源（getrandom：macOS getentropy / Linux getrandom(2) / Windows BCrypt）
+# 与 rmcp 依赖树里的 rand 0.10 解耦，避免版本分叉（见 src/rng.rs 注释）
+getrandom = "0.4"
+# 铁律：rmcp 锁死 3.16（CONTRACT.md §2），禁止自动升级
+rmcp = { version = "=3.16.0", features = [
+    "transport-streamable-http-server",
+    "transport-streamable-http-client-reqwest",
+] }
+# lanctl probe 与 rmcp 客户端传输共用；rustls 纯 Rust TLS（铁律 2：禁 openssl）
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.27"
+tokio = { version = "1.55.1", features = ["full", "process", "signal"] }
+tokio-util = "0.7"
+tower = "0.5.3"
+tower-http = { version = "0.7.1", features = ["limit", "timeout", "trace"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+
+# ---- M2 新增：凭证（Ed25519 JWS-like）、数据库与鉴权中间件 ----
+# ed25519-dalek 2：纯 Rust 签名（契约 §3）。不开 batch 特性以免拉入 merlin/rand_core 0.6
+ed25519-dalek = { version = "2", default-features = false, features = ["std", "fast"] }
+# uuid v4：凭证 jti（契约 §5）
+uuid = { version = "1", features = ["v4"] }
+# sqlx 0.8：SQLite（runtime-tokio + migrate；静态链接由 libsqlite3-sys bundled 保证）
+# 注意：**不开 "macros" 特性**——项目全部用运行时 `sqlx::query()`（无 query!/query_as!
+# 编译期宏），而 sqlx-macros 的 proc-macro dylib 在 macOS 27 dyld 上存在
+# strtab 对齐兼容性问题（M6 实机踩坑：release 构建 dlopen 报 mis-aligned LINKEDIT
+# string pool → E0432）。去掉 macros 既消除该风险又减小依赖树。
+sqlx = { version = "0.8", default-features = false, features = [
+    "runtime-tokio",
+    "sqlite",
+    "migrate",
+] }
+# libsqlite3-sys bundled：静态编译 SQLite（sqlx 自身不透传 bundled 特性）
+libsqlite3-sys = { version = "0.30", features = ["bundled"] }
+# SHA-256：配对码只存哈希（契约 §5/§12.2）；M3 fs_read 的 sha256 字段
+sha2 = "0.10"
+# M3：tool 宏参数结构体的 JSON Schema 生成（rmcp tool_router 需要；
+# 大版本由 rmcp 3.16 的 schemars 依赖决定，避免分叉两个 schemars）
+schemars = "1"
+# ---- M4 新增：管理面 Argon2id 口令、控制端私钥加密与 OS keyring ----
+# argon2 0.5：管理面口令哈希（契约 §3 锁定；`std` 特性含 password-hash 编码支持）
+argon2 = { version = "0.5", features = ["std"] }
+# aes-gcm 0.10：控制端 key_pairs 私钥 AES-256-GCM 加密（契约 §3）
+aes-gcm = "0.10"
+# 跨平台文件操作通过受限目录句柄进行，审计归档使用 gzip。
+cap-std = "4.0.3"
+cap-fs-ext = "4.0.3"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+# lanctl --yes 的 tty 检测（emergency-revoke-all 防脚本误触发，契约 §11）
+is-terminal = "0.4"
+
+# toml：替换 M1 内置极简解析器（M2 配置节变多：security/storage/admin）
+toml = "0.8"
+# 鉴权中间件需要构造与 rmcp StreamableHttpService 一致的响应 body 类型
+# （Response<BoxBody<Bytes, Infallible>>，见 src/auth.rs 顶部查证注释）；
+# 版本由 axum 0.8 / rmcp 3.16 的依赖树决定
+http-body-util = "0.1"
+# bytes / http-body / http：body trait、Data 类型与 request::Parts 类型
+bytes = "1"
+http-body = "1"
+http = "1"
+
+# keyring 默认后端仅在进程中保存。显式选用各平台的持久后端。
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version="3", features=["apple-native"] }
+[target.'cfg(windows)'.dependencies]
+keyring = { version="3", features=["windows-native"] }
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version="3", features=["async-secret-service","crypto-rust","async-io"] }
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# 铁律 3（CONTRACT.md §2）：开发期 dev profile，关 LTO 加快迭代
+[profile.dev]
+lto = false
+opt-level = 0
+
+# 交付 profile（M6 出包用；日常验证一律 dev）
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

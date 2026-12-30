@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LanHands 本机管理</title>
+<link rel="stylesheet" href="/static/styles.css">
+<script type="module" src="/static/app.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#main">跳到主内容</a>
+<header class="topbar" role="banner">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <span class="brand-name">LanHands</span>
+    <span class="brand-sub" id="topbar-status" role="status">正在连接…</span>
+  </div>
+  <nav id="nav" class="nav" role="navigation" aria-label="主导航" hidden>
+    <a href="#/" data-route="overview">概览</a>
+    <a href="#/audit" data-route="audit">审计</a>
+    <a href="#/keys" data-route="keys">密钥</a>
+    <a href="#/tasks" data-route="tasks">任务</a>
+    <a href="#/pair" data-route="pair">配对授权</a>
+    <a href="#/password" data-route="password">口令</a>
+  </nav>
+</header>
+<main id="main" tabindex="-1">
+  <!-- 连接丢失红条（任务书 D：五态之一） -->
+  <div id="conn-lost" class="conn-lost" role="alert" hidden>
+    <span id="conn-lost-text">与本机守护进程失去连接，正在重试…</span>
+  </div>
+  <section id="toast-region" class="toast-region" aria-live="polite" aria-atomic="false"></section>
+  <div id="view-root" class="view-root"></div>
+</main>
+<footer class="foot" role="contentinfo">
+  <span id="foot-info">LanHands · 本机管理页</span>
+</footer>
+</body>
+</html>
